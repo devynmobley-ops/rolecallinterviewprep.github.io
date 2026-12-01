@@ -1,5 +1,6 @@
 const functions = require('firebase-functions/v1');
-const admin = require('firebase-admin');
+const { initializeApp } = require('firebase-admin/app');
+const { getFirestore, FieldValue, Timestamp } = require('firebase-admin/firestore');
 const Stripe = require('stripe');
 const { AdzunaSource } = require('./jobs/sources/AdzunaSource');
 const { TheMuseSource } = require('./jobs/sources/TheMuseSource');
@@ -13,12 +14,12 @@ const { findDuplicate, mergeJobs, processJobs } = require('./jobs/deduplicator')
 // Auto-Apply system
 const autoapply = require('./autoapply');
 
-admin.initializeApp();
+initializeApp();
 
 // Helper: check if user has active subscription (Stripe or promo code)
 async function checkUserSubscription(uid) {
   // Check Stripe subscriptions
-  const subSnap = await admin.firestore()
+  const subSnap = await getFirestore()
     .collection('customers').doc(uid)
     .collection('subscriptions')
     .where('status', 'in', ['active', 'trialing'])
@@ -26,7 +27,7 @@ async function checkUserSubscription(uid) {
   if (!subSnap.empty) return true;
 
   // Check promo code access
-  const custDoc = await admin.firestore().collection('customers').doc(uid).get();
+  const custDoc = await getFirestore().collection('customers').doc(uid).get();
   if (custDoc.exists && custDoc.data().promoCode) {
     const promoExp = custDoc.data().promoExpiresAt;
     if (!promoExp || promoExp.toDate() > new Date()) return true;
@@ -57,7 +58,7 @@ exports.createCheckoutSession = functions.https.onCall(async (data, context) => 
   }
 
   // Get or create Stripe customer
-  const customerSnap = await admin.firestore().collection('customers').doc(uid).get();
+  const customerSnap = await getFirestore().collection('customers').doc(uid).get();
 
   let customerId;
   if (customerSnap.exists && customerSnap.data().stripeCustomerId) {
@@ -68,7 +69,7 @@ exports.createCheckoutSession = functions.https.onCall(async (data, context) => 
       metadata: { firebaseUID: uid }
     });
     customerId = customer.id;
-    await admin.firestore().collection('customers').doc(uid).set(
+    await getFirestore().collection('customers').doc(uid).set(
       { stripeCustomerId: customerId }, { merge: true }
     );
   }
@@ -94,7 +95,7 @@ exports.createCheckoutSession = functions.https.onCall(async (data, context) => 
         metadata: { firebaseUID: uid }
       });
       customerId = customer.id;
-      await admin.firestore().collection('customers').doc(uid).set(
+      await getFirestore().collection('customers').doc(uid).set(
         { stripeCustomerId: customerId }, { merge: true }
       );
       session = await getStripe().checkout.sessions.create({
@@ -141,16 +142,16 @@ exports.stripeWebhook = functions.https.onRequest(async (req, res) => {
 
       const subscription = await getStripe().subscriptions.retrieve(subscriptionId);
 
-      await admin.firestore()
+      await getFirestore()
         .collection('customers').doc(uid)
         .collection('subscriptions').doc(subscriptionId)
         .set({
           status: subscription.status,
           priceId: subscription.items.data[0].price.id,
-          currentPeriodStart: admin.firestore.Timestamp.fromDate(
+          currentPeriodStart: Timestamp.fromDate(
             new Date(subscription.current_period_start * 1000)
           ),
-          currentPeriodEnd: admin.firestore.Timestamp.fromDate(
+          currentPeriodEnd: Timestamp.fromDate(
             new Date(subscription.current_period_end * 1000)
           ),
           cancelAtPeriodEnd: subscription.cancel_at_period_end,
@@ -164,16 +165,16 @@ exports.stripeWebhook = functions.https.onRequest(async (req, res) => {
       const customer = await getStripe().customers.retrieve(customerId);
       const uid = customer.metadata.firebaseUID;
 
-      await admin.firestore()
+      await getFirestore()
         .collection('customers').doc(uid)
         .collection('subscriptions').doc(data.id)
         .set({
           status: data.status,
           priceId: data.items.data[0].price.id,
-          currentPeriodStart: admin.firestore.Timestamp.fromDate(
+          currentPeriodStart: Timestamp.fromDate(
             new Date(data.current_period_start * 1000)
           ),
-          currentPeriodEnd: admin.firestore.Timestamp.fromDate(
+          currentPeriodEnd: Timestamp.fromDate(
             new Date(data.current_period_end * 1000)
           ),
           cancelAtPeriodEnd: data.cancel_at_period_end,
@@ -187,7 +188,7 @@ exports.stripeWebhook = functions.https.onRequest(async (req, res) => {
       const uid = customer.metadata.firebaseUID;
 
       const subId = data.subscription;
-      await admin.firestore()
+      await getFirestore()
         .collection('customers').doc(uid)
         .collection('subscriptions').doc(subId)
         .set({ status: 'past_due' }, { merge: true });
@@ -205,7 +206,7 @@ exports.createPortalSession = functions.https.onCall(async (data, context) => {
   }
 
   const uid = context.auth.uid;
-  const customerSnap = await admin.firestore().collection('customers').doc(uid).get();
+  const customerSnap = await getFirestore().collection('customers').doc(uid).get();
 
   if (!customerSnap.exists || !customerSnap.data().stripeCustomerId) {
     throw new functions.https.HttpsError('not-found', 'No Stripe customer found');
@@ -232,7 +233,7 @@ exports.submitMockScore = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('invalid-argument', 'role and avgScore required');
   }
 
-  const docRef = admin.firestore().collection('roleScores').doc(role);
+  const docRef = getFirestore().collection('roleScores').doc(role);
   const doc = await docRef.get();
 
   let scores = [];
@@ -266,7 +267,7 @@ exports.checkSubscription = functions.https.onCall(async (data, context) => {
   }
 
   const uid = context.auth.uid;
-  const subscriptionsSnap = await admin.firestore()
+  const subscriptionsSnap = await getFirestore()
     .collection('customers').doc(uid)
     .collection('subscriptions')
     .where('status', 'in', ['active', 'trialing'])
@@ -283,9 +284,9 @@ exports.subscribeNewsletter = functions.https.onCall(async (data, context) => {
   }
 
   // Save to Firestore
-  await admin.firestore().collection('newsletter').add({
+  await getFirestore().collection('newsletter').add({
     email: email.toLowerCase().trim(),
-    subscribedAt: admin.firestore.FieldValue.serverTimestamp(),
+    subscribedAt: FieldValue.serverTimestamp(),
   });
 
   // Add to Brevo list
@@ -443,8 +444,8 @@ Rules:
   }
 
   // Save to Firestore
-  const timestamp = admin.firestore.FieldValue.serverTimestamp();
-  await admin.firestore()
+  const timestamp = FieldValue.serverTimestamp();
+  await getFirestore()
     .collection('customers').doc(uid)
     .collection('resumes').add({
       matchScore: analysis.matchScore,
@@ -465,7 +466,7 @@ exports.getResumeHistory = functions.https.onCall(async (data, context) => {
   }
 
   const uid = context.auth.uid;
-  const snapshot = await admin.firestore()
+  const snapshot = await getFirestore()
     .collection('customers').doc(uid)
     .collection('resumes')
     .orderBy('createdAt', 'desc')
@@ -587,8 +588,8 @@ Rules:
   }
 
   // Save to Firestore
-  const db = admin.firestore();
-  const timestamp = admin.firestore.FieldValue.serverTimestamp();
+  const db = getFirestore();
+  const timestamp = FieldValue.serverTimestamp();
 
   const resumeData = {
     rawText: parsedText,
@@ -631,7 +632,7 @@ exports.getBaseResume = functions.https.onCall(async (data, context) => {
   }
 
   const uid = context.auth.uid;
-  const db = admin.firestore();
+  const db = getFirestore();
 
   const resumeDoc = await db.collection('customers').doc(uid)
     .collection('profile').doc('baseResume').get();
@@ -658,14 +659,14 @@ exports.deleteBaseResume = functions.https.onCall(async (data, context) => {
   }
 
   const uid = context.auth.uid;
-  const db = admin.firestore();
+  const db = getFirestore();
 
   await db.collection('customers').doc(uid)
     .collection('profile').doc('baseResume').delete();
 
   await db.collection('customers').doc(uid).update({
     hasBaseResume: false,
-    resumeUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    resumeUpdatedAt: FieldValue.serverTimestamp(),
   });
 
   return { success: true };
@@ -784,20 +785,20 @@ exports.initSuperAdmin = functions.https.onCall(async (data, context) => {
   const email = context.auth.token.email;
 
   // Check if already exists
-  const existing = await admin.firestore().collection('super_admins').doc(uid).get();
+  const existing = await getFirestore().collection('super_admins').doc(uid).get();
   if (existing.exists) {
     return { success: true, message: 'Already a super admin', isNew: false };
   }
 
   // Check if there are ANY existing super admins
-  const existingAdmins = await admin.firestore().collection('super_admins').limit(1).get();
+  const existingAdmins = await getFirestore().collection('super_admins').limit(1).get();
 
   if (existingAdmins.empty) {
     // First super admin — create automatically (bootstrap)
-    await admin.firestore().collection('super_admins').doc(uid).set({
+    await getFirestore().collection('super_admins').doc(uid).set({
       email: email,
       role: 'owner',
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      createdAt: FieldValue.serverTimestamp(),
     });
     return { success: true, message: 'First super admin created', isNew: true };
   }
@@ -822,7 +823,7 @@ exports.recordSession = functions.https.onCall(async (data, context) => {
   // Look up the student's institution from their customer record
   let institutionId = null;
   try {
-    const custDoc = await admin.firestore().collection('customers').doc(uid).get();
+    const custDoc = await getFirestore().collection('customers').doc(uid).get();
     if (custDoc.exists) {
       institutionId = custDoc.data().institutionId || null;
     }
@@ -839,10 +840,10 @@ exports.recordSession = functions.https.onCall(async (data, context) => {
     questionCount: questionCount || 0,
     feature: feature || 'mock', // 'mock', 'browse', 'resume', 'jok'
     institutionId: institutionId,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
   };
 
-  await admin.firestore().collection('student_sessions').add(session);
+  await getFirestore().collection('student_sessions').add(session);
 
   return { recorded: true, institutionId: institutionId };
 });
@@ -862,7 +863,7 @@ exports.redeemPromoCode = functions.https.onCall(async (data, context) => {
   const normalizedCode = code.toUpperCase().trim();
 
   // Look up the promo code
-  const promoDoc = await admin.firestore().collection('promoCodes').doc(normalizedCode).get();
+  const promoDoc = await getFirestore().collection('promoCodes').doc(normalizedCode).get();
   if (!promoDoc.exists) {
     throw new functions.https.HttpsError('not-found', 'Invalid promo code');
   }
@@ -900,24 +901,24 @@ exports.redeemPromoCode = functions.https.onCall(async (data, context) => {
 
   // If promo code has account type preference, set it if user doesn't have one
   if (promo.accountType && promo.accountType === 'STUDENT') {
-    const custDoc = await admin.firestore().collection('customers').doc(uid).get();
+    const custDoc = await getFirestore().collection('customers').doc(uid).get();
     if (!custDoc.exists || !custDoc.data().accountType) {
       updateData.accountType = 'STUDENT';
-      updateData.accountTypeSelectedAt = admin.firestore.FieldValue.serverTimestamp();
+      updateData.accountTypeSelectedAt = FieldValue.serverTimestamp();
     }
   }
 
-  await admin.firestore().collection('customers').doc(uid).set(updateData, { merge: true });
+  await getFirestore().collection('customers').doc(uid).set(updateData, { merge: true });
 
   // Increment usage count
-  await admin.firestore().collection('promoCodes').doc(normalizedCode).update({
-    currentUses: admin.firestore.FieldValue.increment(1),
+  await getFirestore().collection('promoCodes').doc(normalizedCode).update({
+    currentUses: FieldValue.increment(1),
   });
 
   // Also increment in organization's discountCodes if it exists
   if (promo.organizationId) {
     try {
-      const discountSnap = await admin.firestore()
+      const discountSnap = await getFirestore()
         .collection('organizations')
         .doc(promo.organizationId)
         .collection('discountCodes')
@@ -926,7 +927,7 @@ exports.redeemPromoCode = functions.https.onCall(async (data, context) => {
         .get();
       if (!discountSnap.empty) {
         await discountSnap.docs[0].ref.update({
-          currentUses: admin.firestore.FieldValue.increment(1),
+          currentUses: FieldValue.increment(1),
         });
       }
     } catch (err) {
@@ -935,7 +936,7 @@ exports.redeemPromoCode = functions.https.onCall(async (data, context) => {
   }
 
   // Log
-  await admin.firestore().collection('auditLog').add({
+  await getFirestore().collection('auditLog').add({
     uid: uid,
     action: 'DISCOUNT_CODE_REDEEMED',
     target: uid,
@@ -943,7 +944,7 @@ exports.redeemPromoCode = functions.https.onCall(async (data, context) => {
       code: normalizedCode,
       organizationId: promo.organizationId || promo.institutionId || null,
     },
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
   });
 
   return {
@@ -971,7 +972,7 @@ exports.setAccountType = functions.https.onCall(async (data, context) => {
   }
 
   const uid = context.auth.uid;
-  const db = admin.firestore();
+  const db = getFirestore();
   const customerRef = db.collection('customers').doc(uid);
   const customerDoc = await customerRef.get();
 
@@ -988,7 +989,7 @@ exports.setAccountType = functions.https.onCall(async (data, context) => {
   // Set account type
   const updateData = {
     accountType: accountType,
-    accountTypeSelectedAt: admin.firestore.FieldValue.serverTimestamp(),
+    accountTypeSelectedAt: FieldValue.serverTimestamp(),
   };
 
   await customerRef.set(updateData, { merge: true });
@@ -999,7 +1000,7 @@ exports.setAccountType = functions.https.onCall(async (data, context) => {
     action: 'ACCOUNT_TYPE_SELECTED',
     target: uid,
     details: { accountType },
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
   });
 
   return {
@@ -1017,7 +1018,7 @@ exports.getAccountType = functions.https.onCall(async (data, context) => {
   }
 
   const uid = context.auth.uid;
-  const db = admin.firestore();
+  const db = getFirestore();
   const customerDoc = await db.collection('customers').doc(uid).get();
 
   if (!customerDoc.exists) {
@@ -1072,7 +1073,7 @@ exports.createOrganization = functions.https.onCall(async (data, context) => {
   }
 
   // Check super admin
-  const superAdminDoc = await admin.firestore()
+  const superAdminDoc = await getFirestore()
     .collection('super_admins').doc(context.auth.uid).get();
   if (!superAdminDoc.exists) {
     throw new functions.https.HttpsError('permission-denied', 'Super admin access required');
@@ -1083,7 +1084,7 @@ exports.createOrganization = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('invalid-argument', 'name and slug required');
   }
 
-  const db = admin.firestore();
+  const db = getFirestore();
   const normalizedSlug = slug.toLowerCase().trim().replace(/[^a-z0-9-]/g, '-');
 
   // Check slug uniqueness
@@ -1112,14 +1113,14 @@ exports.createOrganization = functions.https.onCall(async (data, context) => {
     slug: normalizedSlug,
     type: type,
     active: true,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
     createdBy: context.auth.uid,
   });
 
   // Create default feature policy
   await orgRef.collection('featurePolicies').doc('default').set({
     features: features,
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
     updatedBy: context.auth.uid,
   });
 
@@ -1129,7 +1130,7 @@ exports.createOrganization = functions.https.onCall(async (data, context) => {
     action: 'ORGANIZATION_CREATED',
     target: orgRef.id,
     details: { name, slug: normalizedSlug, type },
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
   });
 
   return { success: true, organizationId: orgRef.id, slug: normalizedSlug };
@@ -1141,7 +1142,7 @@ exports.updateOrganization = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('unauthenticated', 'Must be signed in');
   }
 
-  const superAdminDoc = await admin.firestore()
+  const superAdminDoc = await getFirestore()
     .collection('super_admins').doc(context.auth.uid).get();
   if (!superAdminDoc.exists) {
     throw new functions.https.HttpsError('permission-denied', 'Super admin access required');
@@ -1156,18 +1157,18 @@ exports.updateOrganization = functions.https.onCall(async (data, context) => {
   if (name !== undefined) updateData.name = name.trim();
   if (type !== undefined) updateData.type = type;
   if (active !== undefined) updateData.active = active;
-  updateData.updatedAt = admin.firestore.FieldValue.serverTimestamp();
+  updateData.updatedAt = FieldValue.serverTimestamp();
   updateData.updatedBy = context.auth.uid;
 
-  await admin.firestore().collection('organizations').doc(organizationId).update(updateData);
+  await getFirestore().collection('organizations').doc(organizationId).update(updateData);
 
   // Log
-  await admin.firestore().collection('auditLog').add({
+  await getFirestore().collection('auditLog').add({
     uid: context.auth.uid,
     action: 'ORGANIZATION_UPDATED',
     target: organizationId,
     details: updateData,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
   });
 
   return { success: true };
@@ -1179,7 +1180,7 @@ exports.setFeaturePolicies = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('unauthenticated', 'Must be signed in');
   }
 
-  const superAdminDoc = await admin.firestore()
+  const superAdminDoc = await getFirestore()
     .collection('super_admins').doc(context.auth.uid).get();
   if (!superAdminDoc.exists) {
     throw new functions.https.HttpsError('permission-denied', 'Super admin access required');
@@ -1190,7 +1191,7 @@ exports.setFeaturePolicies = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('invalid-argument', 'organizationId and features required');
   }
 
-  const db = admin.firestore();
+  const db = getFirestore();
   const policyRef = db.collection('organizations')
     .doc(organizationId)
     .collection('featurePolicies')
@@ -1198,7 +1199,7 @@ exports.setFeaturePolicies = functions.https.onCall(async (data, context) => {
 
   await policyRef.set({
     features: features,
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
     updatedBy: context.auth.uid,
   }, { merge: true });
 
@@ -1208,7 +1209,7 @@ exports.setFeaturePolicies = functions.https.onCall(async (data, context) => {
     action: 'FEATURE_POLICIES_UPDATED',
     target: organizationId,
     details: { features },
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
   });
 
   return { success: true };
@@ -1220,7 +1221,7 @@ exports.createDiscountCode = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('unauthenticated', 'Must be signed in');
   }
 
-  const superAdminDoc = await admin.firestore()
+  const superAdminDoc = await getFirestore()
     .collection('super_admins').doc(context.auth.uid).get();
   if (!superAdminDoc.exists) {
     throw new functions.https.HttpsError('permission-denied', 'Super admin access required');
@@ -1240,7 +1241,7 @@ exports.createDiscountCode = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('invalid-argument', 'organizationId and code required');
   }
 
-  const db = admin.firestore();
+  const db = getFirestore();
   const normalizedCode = code.toUpperCase().trim().replace(/[^A-Z0-9-]/g, '');
 
   // Verify org exists
@@ -1274,13 +1275,13 @@ exports.createDiscountCode = functions.https.onCall(async (data, context) => {
     discountType: discountType,
     discountValue: discountValue,
     accountType: accountType,
-    expiresAt: expiresAt ? admin.firestore.Timestamp.fromDate(new Date(expiresAt)) : null,
+    expiresAt: expiresAt ? Timestamp.fromDate(new Date(expiresAt)) : null,
     maxUses: maxUses,
     currentUses: 0,
     active: true,
     organizationId: organizationId,
     organizationName: orgDoc.data().name,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
     createdBy: context.auth.uid,
   });
 
@@ -1289,7 +1290,7 @@ exports.createDiscountCode = functions.https.onCall(async (data, context) => {
     institutionId: organizationId,
     institutionName: orgDoc.data().name,
     isPro: true,
-    expiresAt: expiresAt ? admin.firestore.Timestamp.fromDate(new Date(expiresAt)) : null,
+    expiresAt: expiresAt ? Timestamp.fromDate(new Date(expiresAt)) : null,
     maxUses: maxUses,
     currentUses: 0,
     discountType: discountType,
@@ -1297,7 +1298,7 @@ exports.createDiscountCode = functions.https.onCall(async (data, context) => {
     accountType: accountType,
     active: true,
     organizationId: organizationId,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
     createdBy: context.auth.uid,
   });
 
@@ -1307,7 +1308,7 @@ exports.createDiscountCode = functions.https.onCall(async (data, context) => {
     action: 'DISCOUNT_CODE_CREATED',
     target: organizationId,
     details: { code: normalizedCode, discountType, discountValue },
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
   });
 
   return { success: true, codeId: codeRef.id, code: normalizedCode };
@@ -1319,13 +1320,13 @@ exports.listOrganizations = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('unauthenticated', 'Must be signed in');
   }
 
-  const superAdminDoc = await admin.firestore()
+  const superAdminDoc = await getFirestore()
     .collection('super_admins').doc(context.auth.uid).get();
   if (!superAdminDoc.exists) {
     throw new functions.https.HttpsError('permission-denied', 'Super admin access required');
   }
 
-  const db = admin.firestore();
+  const db = getFirestore();
   const orgSnap = await db.collection('organizations').orderBy('createdAt', 'desc').get();
 
   const orgs = [];
@@ -1380,7 +1381,7 @@ exports.getOrganizationDetails = functions.https.onCall(async (data, context) =>
     throw new functions.https.HttpsError('invalid-argument', 'organizationId required');
   }
 
-  const db = admin.firestore();
+  const db = getFirestore();
   const uid = context.auth.uid;
 
   // Check access: super admin OR institution admin for this org
@@ -1443,13 +1444,13 @@ exports.migratePromoCodesToOrganizations = functions.https.onCall(async (data, c
     throw new functions.https.HttpsError('unauthenticated', 'Must be signed in');
   }
 
-  const superAdminDoc = await admin.firestore()
+  const superAdminDoc = await getFirestore()
     .collection('super_admins').doc(context.auth.uid).get();
   if (!superAdminDoc.exists) {
     throw new functions.https.HttpsError('permission-denied', 'Super admin access required');
   }
 
-  const db = admin.firestore();
+  const db = getFirestore();
   const promoSnap = await db.collection('promoCodes').get();
 
   let migrated = 0;
@@ -1483,7 +1484,7 @@ exports.migratePromoCodesToOrganizations = functions.https.onCall(async (data, c
       type: 'school',
       active: true,
       migratedFrom: instId,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      createdAt: FieldValue.serverTimestamp(),
       createdBy: context.auth.uid,
     });
 
@@ -1498,7 +1499,7 @@ exports.migratePromoCodesToOrganizations = functions.https.onCall(async (data, c
         AUTO_APPLY: false,
         ADVANCED_ANALYTICS: false,
       },
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
       updatedBy: context.auth.uid,
     });
 
@@ -1575,7 +1576,7 @@ exports.createApplication = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('invalid-argument', 'Invalid mode: ' + mode);
   }
 
-  const db = admin.firestore();
+  const db = getFirestore();
 
   // Duplicate check: look for existing application with same jobUrl or jobId
   if (jobUrl || jobId) {
@@ -1606,7 +1607,7 @@ exports.createApplication = functions.https.onCall(async (data, context) => {
     }
   }
 
-  const now = admin.firestore.FieldValue.serverTimestamp();
+  const now = FieldValue.serverTimestamp();
   const appRef = db.collection('applications').doc();
 
   const appData = {
@@ -1683,7 +1684,7 @@ exports.updateApplication = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('invalid-argument', 'applicationId required');
   }
 
-  const db = admin.firestore();
+  const db = getFirestore();
   const appRef = db.collection('applications').doc(applicationId);
   const appDoc = await appRef.get();
 
@@ -1691,7 +1692,7 @@ exports.updateApplication = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('not-found', 'Application not found');
   }
 
-  const updateData = { updatedAt: admin.firestore.FieldValue.serverTimestamp() };
+  const updateData = { updatedAt: FieldValue.serverTimestamp() };
   const changes = {};
 
   if (status !== undefined) {
@@ -1751,7 +1752,7 @@ exports.updateApplication = functions.https.onCall(async (data, context) => {
       uid: uid,
       type: status ? 'status_changed' : 'updated',
       data: changes,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      createdAt: FieldValue.serverTimestamp(),
     });
   }
 
@@ -1770,7 +1771,7 @@ exports.updateApplication = functions.https.onCall(async (data, context) => {
       const savedStatus = savedStatusMap[status] || 'saved';
       await db.collection('savedJobs').doc(uid).collection('jobs').doc(jobId).update({
         status: savedStatus,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
       });
     } catch (err) {
       console.error('Error syncing savedJob status:', err.message);
@@ -1789,7 +1790,7 @@ exports.getApplications = functions.https.onCall(async (data, context) => {
   const uid = context.auth.uid;
   const { status, sortBy = 'updatedAt', limit: reqLimit = 100 } = data || {};
 
-  const db = admin.firestore();
+  const db = getFirestore();
   let query = db.collection('applications')
     .where('uid', '==', uid)
     .orderBy(sortBy, 'desc')
@@ -1827,7 +1828,7 @@ exports.getApplicationDetails = functions.https.onCall(async (data, context) => 
     throw new functions.https.HttpsError('invalid-argument', 'applicationId required');
   }
 
-  const db = admin.firestore();
+  const db = getFirestore();
   const appDoc = await db.collection('applications').doc(applicationId).get();
 
   if (!appDoc.exists || appDoc.data().uid !== uid) {
@@ -1874,7 +1875,7 @@ exports.deleteApplication = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('invalid-argument', 'applicationId required');
   }
 
-  const db = admin.firestore();
+  const db = getFirestore();
   const appRef = db.collection('applications').doc(applicationId);
   const appDoc = await appRef.get();
 
@@ -1885,7 +1886,7 @@ exports.deleteApplication = functions.https.onCall(async (data, context) => {
   // Soft delete — mark as withdrawn
   await appRef.update({
     status: 'withdrawn',
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
   });
 
   await db.collection('applicationEvents').add({
@@ -1893,7 +1894,7 @@ exports.deleteApplication = functions.https.onCall(async (data, context) => {
     uid: uid,
     type: 'deleted',
     data: { previousStatus: appDoc.data().status },
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
   });
 
   return { success: true };
@@ -1906,7 +1907,7 @@ exports.getApplicationStats = functions.https.onCall(async (data, context) => {
   }
 
   const uid = context.auth.uid;
-  const db = admin.firestore();
+  const db = getFirestore();
 
   const snap = await db.collection('applications')
     .where('uid', '==', uid)
@@ -1947,14 +1948,14 @@ exports.aggregateInstitutionStats = functions.pubsub
   .schedule('0 0 * * *')
   .timeZone('UTC')
   .onRun(async (context) => {
-    const db = admin.firestore();
+    const db = getFirestore();
     const now = new Date();
     const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
     const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
 
     // Get all sessions from the last 30 days
     const sessionsSnap = await db.collection('student_sessions')
-      .where('createdAt', '>=', admin.firestore.Timestamp.fromDate(thirtyDaysAgo))
+      .where('createdAt', '>=', Timestamp.fromDate(thirtyDaysAgo))
       .get();
 
     // Group by institutionId
@@ -2070,9 +2071,9 @@ exports.aggregateInstitutionStats = functions.pubsub
       // Write aggregated stats
       await db.collection('institution_stats').doc(instId).set({
         institutionId: instId,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        periodStart: admin.firestore.Timestamp.fromDate(thirtyDaysAgo),
-        periodEnd: admin.firestore.Timestamp.fromDate(now),
+        updatedAt: FieldValue.serverTimestamp(),
+        periodStart: Timestamp.fromDate(thirtyDaysAgo),
+        periodEnd: Timestamp.fromDate(now),
         activeStudents: activeStudents,
         activeStudentsLast7d: activeStudentsLast7d,
         totalSessions: totalSessions,
@@ -2091,7 +2092,7 @@ exports.aggregateInstitutionStats = functions.pubsub
     // Clean up sessions older than 90 days
     const ninetyDaysAgo = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
     const oldSnap = await db.collection('student_sessions')
-      .where('createdAt', '<', admin.firestore.Timestamp.fromDate(ninetyDaysAgo))
+      .where('createdAt', '<', Timestamp.fromDate(ninetyDaysAgo))
       .limit(500)
       .get();
 
@@ -2132,7 +2133,7 @@ exports.ingestJobs = functions.https.onCall(async (data, context) => {
   }
 
   // Only super admins can trigger ingestion
-  const superAdminDoc = await admin.firestore()
+  const superAdminDoc = await getFirestore()
     .collection('super_admins').doc(context.auth.uid).get();
   if (!superAdminDoc.exists) {
     throw new functions.https.HttpsError('permission-denied', 'Admin access required');
@@ -2143,7 +2144,7 @@ exports.ingestJobs = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('invalid-argument', 'query is required');
   }
 
-  const db = admin.firestore();
+  const db = getFirestore();
   let totalFetched = 0;
   const allStats = { created: 0, updated: 0, skipped: 0, errors: 0 };
   const debug = {
@@ -2387,7 +2388,7 @@ exports.searchJobs = functions.https.onCall(async (data, context) => {
     pageSize = 20,
   } = filters;
 
-  const db = admin.firestore();
+  const db = getFirestore();
   const limit = Math.min(pageSize, 50);
 
   try {
@@ -2660,7 +2661,7 @@ const POPULAR_QUERIES = [
 ];
 
 exports.syncJobs = functions.runWith({ timeoutSeconds: 540 }).pubsub.schedule('0 */6 * * *').timeZone('UTC').onRun(async (context) => {
-  const db = admin.firestore();
+  const db = getFirestore();
 
   // Popular queries to keep fresh — broad coverage to compete with Indeed/Glassdoor
   const popularQueries = POPULAR_QUERIES;
@@ -2786,12 +2787,12 @@ exports.syncJobs = functions.runWith({ timeoutSeconds: 540 }).pubsub.schedule('0
     index: cursor,
     processedLastRun: processed,
     totalItems: allItems.length,
-    updatedAt: admin.firestore.Timestamp.now(),
+    updatedAt: Timestamp.now(),
   }, { merge: true });
   console.log(`[Sync] Processed ${processed}/${allItems.length} work items (cursor ${cursor}), ${totalIngested} jobs refreshed`);
 
   // Mark expired jobs as inactive
-  const now = admin.firestore.Timestamp.now();
+  const now = Timestamp.now();
   const expiredSnap = await db.collection('jobs')
     .where('active', '==', true)
     .where('expiresAt', '<', now)
@@ -2808,7 +2809,7 @@ exports.syncJobs = functions.runWith({ timeoutSeconds: 540 }).pubsub.schedule('0
   }
 
   // Mark jobs older than 60 days as inactive (even without expiresAt)
-  const sixtyDaysAgo = admin.firestore.Timestamp.fromDate(
+  const sixtyDaysAgo = Timestamp.fromDate(
     new Date(Date.now() - 60 * 24 * 60 * 60 * 1000)
   );
   const staleSnap = await db.collection('jobs')
@@ -2846,13 +2847,13 @@ exports.trackJobEvent = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('invalid-argument', `Invalid event type: ${event}`);
   }
 
-  await admin.firestore().collection('jobAnalytics').add({
+  await getFirestore().collection('jobAnalytics').add({
     event,
     query: query || null,
     filters: filters || null,
     jobId: jobId || null,
     uid: context.auth?.uid || null,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
   });
 
   return { success: true };
@@ -2873,13 +2874,13 @@ exports.saveJob = functions.https.onCall(async (data, context) => {
   }
 
   // Verify the job exists
-  const jobDoc = await admin.firestore().collection('jobs').doc(jobId).get();
+  const jobDoc = await getFirestore().collection('jobs').doc(jobId).get();
   if (!jobDoc.exists) {
     throw new functions.https.HttpsError('not-found', 'Job not found');
   }
 
   const uid = context.auth.uid;
-  const saveRef = admin.firestore()
+  const saveRef = getFirestore()
     .collection('savedJobs').doc(uid)
     .collection('jobs').doc(jobId);
 
@@ -2887,8 +2888,8 @@ exports.saveJob = functions.https.onCall(async (data, context) => {
     jobId,
     status,
     notes,
-    savedAt: admin.firestore.FieldValue.serverTimestamp(),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    savedAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
   }, { merge: true });
 
   return { success: true };
@@ -2908,7 +2909,7 @@ exports.unsaveJob = functions.https.onCall(async (data, context) => {
   }
 
   const uid = context.auth.uid;
-  await admin.firestore()
+  await getFirestore()
     .collection('savedJobs').doc(uid)
     .collection('jobs').doc(jobId)
     .delete();
@@ -2926,7 +2927,7 @@ exports.getSavedJobs = functions.https.onCall(async (data, context) => {
   }
 
   const uid = context.auth.uid;
-  const savedSnap = await admin.firestore()
+  const savedSnap = await getFirestore()
     .collection('savedJobs').doc(uid)
     .collection('jobs')
     .orderBy('savedAt', 'desc')
@@ -2941,7 +2942,7 @@ exports.getSavedJobs = functions.https.onCall(async (data, context) => {
   const jobs = [];
   for (const savedDoc of savedSnap.docs) {
     const savedData = savedDoc.data();
-    const jobDoc = await admin.firestore().collection('jobs').doc(savedData.jobId).get();
+    const jobDoc = await getFirestore().collection('jobs').doc(savedData.jobId).get();
     
     if (jobDoc.exists) {
       const jobData = jobDoc.data();
@@ -2978,11 +2979,11 @@ exports.updateSavedJobStatus = functions.https.onCall(async (data, context) => {
   }
 
   const uid = context.auth.uid;
-  const updateData = { updatedAt: admin.firestore.FieldValue.serverTimestamp() };
+  const updateData = { updatedAt: FieldValue.serverTimestamp() };
   if (status) updateData.status = status;
   if (notes !== undefined) updateData.notes = notes;
 
-  await admin.firestore()
+  await getFirestore()
     .collection('savedJobs').doc(uid)
     .collection('jobs').doc(jobId)
     .update(updateData);
@@ -3000,13 +3001,13 @@ exports.getJobStats = functions.https.onCall(async (data, context) => {
   }
 
   // Check super admin access
-  const superAdminDoc = await admin.firestore()
+  const superAdminDoc = await getFirestore()
     .collection('super_admins').doc(context.auth.uid).get();
   if (!superAdminDoc.exists) {
     throw new functions.https.HttpsError('permission-denied', 'Admin access required');
   }
 
-  const db = admin.firestore();
+  const db = getFirestore();
 
   // Count active jobs
   const activeSnap = await db.collection('jobs')
@@ -3031,7 +3032,7 @@ exports.getJobStats = functions.https.onCall(async (data, context) => {
   });
 
   // Recent analytics (last 7 days)
-  const sevenDaysAgo = admin.firestore.Timestamp.fromDate(
+  const sevenDaysAgo = Timestamp.fromDate(
     new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
   );
   const analyticsSnap = await db.collection('jobAnalytics')
@@ -3065,7 +3066,7 @@ exports.seedJobs = functions.runWith({ timeoutSeconds: 540 }).https.onRequest(as
     return res.status(403).json({ error: 'Invalid key' });
   }
 
-  const db = admin.firestore();
+  const db = getFirestore();
   const sources = [
     adzunaSource.isConfigured() ? adzunaSource : null,
     theMuseSource,
@@ -3136,7 +3137,7 @@ exports.loadJobs = functions.https.onRequest(async (req, res) => {
     return res.status(405).json({ error: 'POST required' });
   }
 
-  const db = admin.firestore();
+  const db = getFirestore();
   const jobs = req.body;
 
   if (!Array.isArray(jobs)) {
@@ -3154,8 +3155,8 @@ exports.loadJobs = functions.https.onRequest(async (req, res) => {
       batch.set(newRef, {
         ...job,
         active: true,
-        importedAt: admin.firestore.FieldValue.serverTimestamp(),
-        lastSyncedAt: admin.firestore.FieldValue.serverTimestamp(),
+        importedAt: FieldValue.serverTimestamp(),
+        lastSyncedAt: FieldValue.serverTimestamp(),
       });
       batchCount++;
       created++;
@@ -3188,7 +3189,7 @@ const APP_PACKAGE_LIMIT = 30; // Pro users get 30 per billing month
  * Falls back to calendar month if no subscription found.
  */
 async function getBillingPeriod(uid) {
-  const db = admin.firestore();
+  const db = getFirestore();
   const subSnap = await db.collection('customers').doc(uid)
     .collection('subscriptions')
     .where('status', 'in', ['active', 'trialing'])
@@ -3217,7 +3218,7 @@ async function getBillingPeriod(uid) {
  * Returns { allowed: boolean, used: number, limit: number, resetsAt: string }
  */
 async function consumeApplicationPackage(uid) {
-  const db = admin.firestore();
+  const db = getFirestore();
   const period = await getBillingPeriod(uid);
 
   // Usage doc path: customers/{uid}/usage/appPackages
@@ -3257,10 +3258,10 @@ async function consumeApplicationPackage(uid) {
     tx.set(usageRef, {
       used: used + 1,
       limit: APP_PACKAGE_LIMIT,
-      periodStart: admin.firestore.Timestamp.fromDate(period.start),
-      periodEnd: admin.firestore.Timestamp.fromDate(period.end),
-      lastUsedAt: admin.firestore.FieldValue.serverTimestamp(),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      periodStart: Timestamp.fromDate(period.start),
+      periodEnd: Timestamp.fromDate(period.end),
+      lastUsedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
 
     return {
@@ -3278,7 +3279,7 @@ async function consumeApplicationPackage(uid) {
  * Get current Application Package usage without consuming a credit.
  */
 async function getApplicationPackageUsage(uid) {
-  const db = admin.firestore();
+  const db = getFirestore();
   const period = await getBillingPeriod(uid);
 
   const usageDoc = await db.collection('customers').doc(uid)
@@ -3313,7 +3314,7 @@ exports.getAppPackageUsage = functions.https.onCall(async (data, context) => {
   const uid = context.auth.uid;
 
   // Check if user is Personal account (students don't get app packages)
-  const customerDoc = await admin.firestore().collection('customers').doc(uid).get();
+  const customerDoc = await getFirestore().collection('customers').doc(uid).get();
   if (!customerDoc.exists) {
     return { used: 0, limit: APP_PACKAGE_LIMIT, remaining: APP_PACKAGE_LIMIT, accountType: null };
   }
@@ -3339,7 +3340,7 @@ exports.adminGetAppPackageUsage = functions.https.onCall(async (data, context) =
     throw new functions.https.HttpsError('unauthenticated', 'Must be signed in');
   }
 
-  const superAdminDoc = await admin.firestore()
+  const superAdminDoc = await getFirestore()
     .collection('super_admins').doc(context.auth.uid).get();
   if (!superAdminDoc.exists) {
     throw new functions.https.HttpsError('permission-denied', 'Super admin access required');
@@ -3351,7 +3352,7 @@ exports.adminGetAppPackageUsage = functions.https.onCall(async (data, context) =
   }
 
   const usage = await getApplicationPackageUsage(targetUid);
-  const customerDoc = await admin.firestore().collection('customers').doc(targetUid).get();
+  const customerDoc = await getFirestore().collection('customers').doc(targetUid).get();
   const accountType = customerDoc.exists ? customerDoc.data().accountType : null;
 
   return { ...usage, accountType };
@@ -3375,7 +3376,7 @@ exports.migrateJobDates = functions.runWith({ timeoutSeconds: 540 }).https.onReq
   if (req.query.key !== 'rolecall-seed-2026') {
     return res.status(403).json({ error: 'Invalid key' });
   }
-  const db = admin.firestore();
+  const db = getFirestore();
   const pageLimit = Math.min(parseInt(req.query.limit || '400', 10) || 400, 1000);
   const DATE_FIELDS = ['postedAt', 'expiresAt', 'importedAt', 'lastSyncedAt'];
   const started = Date.now();
@@ -3412,7 +3413,7 @@ exports.migrateJobDates = functions.runWith({ timeoutSeconds: 540 }).https.onReq
         if (v == null) continue;
         if (typeof v.toMillis === 'function') continue; // already a Timestamp
         const dt = v instanceof Date ? v : new Date(v);
-        upd[f] = isNaN(dt.getTime()) ? null : admin.firestore.Timestamp.fromDate(dt);
+        upd[f] = isNaN(dt.getTime()) ? null : Timestamp.fromDate(dt);
         fixedDates++;
       }
 

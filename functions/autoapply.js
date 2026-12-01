@@ -10,7 +10,7 @@
  */
 
 const functions = require('firebase-functions/v1');
-const admin = require('firebase-admin');
+const { getFirestore, FieldValue, Timestamp } = require('firebase-admin/firestore');
 const { getProviderManager } = require('./application/ProviderManager');
 
 /**
@@ -18,7 +18,7 @@ const { getProviderManager } = require('./application/ProviderManager');
  * Separates visibility from authorization.
  */
 async function checkAutoApplyAuthorization(uid) {
-  const db = admin.firestore();
+  const db = getFirestore();
   const customerDoc = await db.collection('customers').doc(uid).get();
 
   if (!customerDoc.exists) {
@@ -104,7 +104,7 @@ exports.analyzeJobForApply = functions.https.onCall(async (data, context) => {
   // Get job data
   let jobData = job;
   if (jobId && !jobData) {
-    const jobDoc = await admin.firestore().collection('jobs').doc(jobId).get();
+    const jobDoc = await getFirestore().collection('jobs').doc(jobId).get();
     if (!jobDoc.exists) {
       throw new functions.https.HttpsError('not-found', 'Job not found');
     }
@@ -112,7 +112,7 @@ exports.analyzeJobForApply = functions.https.onCall(async (data, context) => {
   }
 
   // Get user profile
-  const userDoc = await admin.firestore().collection('customers').doc(uid).get();
+  const userDoc = await getFirestore().collection('customers').doc(uid).get();
   const userProfile = userDoc.exists ? userDoc.data() : {};
 
   // Analyze with provider manager
@@ -154,7 +154,7 @@ exports.prepareApplication = functions.runWith({ secrets: ['ANTHROPIC_API_KEY'] 
   // === APPLICATION PACKAGE USAGE CHECK ===
   // Only Personal accounts have a usage limit
   // Student accounts with org-enabled Auto-Apply don't consume packages
-  const db = admin.firestore();
+  const db = getFirestore();
   const customerDoc = await db.collection('customers').doc(uid).get();
   const accountType = customerDoc.exists ? customerDoc.data().accountType : null;
 
@@ -260,12 +260,12 @@ exports.prepareApplication = functions.runWith({ secrets: ['ANTHROPIC_API_KEY'] 
         const usageRef = db.collection('customers').doc(uid)
           .collection('usage').doc('appPackages');
         await usageRef.set({
-          used: admin.firestore.FieldValue.increment(1),
+          used: FieldValue.increment(1),
           limit: 30,
-          periodStart: admin.firestore.Timestamp.fromDate(periodStart),
-          periodEnd: admin.firestore.Timestamp.fromDate(periodEnd),
-          lastUsedAt: admin.firestore.FieldValue.serverTimestamp(),
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          periodStart: Timestamp.fromDate(periodStart),
+          periodEnd: Timestamp.fromDate(periodEnd),
+          lastUsedAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
         }, { merge: true });
       } catch (usageErr) {
         // Log but don't fail the request — the user already got their materials
@@ -282,7 +282,7 @@ exports.prepareApplication = functions.runWith({ secrets: ['ANTHROPIC_API_KEY'] 
         provider: provider.getProviderName(),
         costAI: prepared.costEstimate.ai || 0,
         costProvider: prepared.costEstimate.provider || 0,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        createdAt: FieldValue.serverTimestamp(),
       });
     }
 
@@ -316,7 +316,7 @@ exports.getApplicationModes = functions.https.onCall(async (data, context) => {
   // Get job data if provided
   let jobData = job || null;
   if (jobId && !jobData) {
-    const jobDoc = await admin.firestore().collection('jobs').doc(jobId).get();
+    const jobDoc = await getFirestore().collection('jobs').doc(jobId).get();
     if (jobDoc.exists) {
       jobData = jobDoc.data();
     }
@@ -378,7 +378,7 @@ exports.getProviderStatus = functions.https.onCall(async (data, context) => {
   }
 
   // Check super admin
-  const superAdminDoc = await admin.firestore()
+  const superAdminDoc = await getFirestore()
     .collection('super_admins').doc(context.auth.uid).get();
   if (!superAdminDoc.exists) {
     throw new functions.https.HttpsError('permission-denied', 'Admin access required');

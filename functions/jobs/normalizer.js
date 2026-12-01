@@ -11,6 +11,8 @@
  * @param {Object} source - The JobSource instance (for generateDedupKey)
  * @returns {Object} Cleaned and validated job
  */
+const { Timestamp } = require('firebase-admin/firestore');
+
 function normalizeJob(job, source) {
   const normalized = {
     ...job,
@@ -152,16 +154,16 @@ function toFirestoreJob(job, admin) {
   
   // Convert dates to Firestore Timestamps
   if (firestoreJob.postedAt instanceof Date) {
-    firestoreJob.postedAt = admin.firestore.Timestamp.fromDate(firestoreJob.postedAt);
+    firestoreJob.postedAt = Timestamp.fromDate(firestoreJob.postedAt);
   }
   if (firestoreJob.expiresAt instanceof Date) {
-    firestoreJob.expiresAt = admin.firestore.Timestamp.fromDate(firestoreJob.expiresAt);
+    firestoreJob.expiresAt = Timestamp.fromDate(firestoreJob.expiresAt);
   }
   if (firestoreJob.importedAt instanceof Date) {
-    firestoreJob.importedAt = admin.firestore.Timestamp.fromDate(firestoreJob.importedAt);
+    firestoreJob.importedAt = Timestamp.fromDate(firestoreJob.importedAt);
   }
   if (firestoreJob.lastSyncedAt instanceof Date) {
-    firestoreJob.lastSyncedAt = admin.firestore.Timestamp.fromDate(firestoreJob.lastSyncedAt);
+    firestoreJob.lastSyncedAt = Timestamp.fromDate(firestoreJob.lastSyncedAt);
   }
   
   return firestoreJob;

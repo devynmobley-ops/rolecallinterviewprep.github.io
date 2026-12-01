@@ -9,7 +9,7 @@
  * When duplicates are found, the most recent/superset version is kept.
  */
 
-const admin = require('firebase-admin');
+const { Timestamp } = require('firebase-admin/firestore');
 
 /**
  * Check if a job already exists in Firestore.
@@ -148,7 +148,7 @@ async function processJobs(jobs, db) {
       if (v == null) continue;
       if (typeof v.toMillis === 'function') continue; // already a Timestamp
       const d = v instanceof Date ? v : new Date(v);
-      out[f] = isNaN(d.getTime()) ? null : admin.firestore.Timestamp.fromDate(d);
+      out[f] = isNaN(d.getTime()) ? null : Timestamp.fromDate(d);
     }
     return out;
   };
